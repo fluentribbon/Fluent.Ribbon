@@ -3,19 +3,26 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Xml;
 using System.Xml.Linq;
-using Nuke.Common.IO;
+using System.Xml.XPath;
+using Cake.Core.Diagnostics;
 
 public class ResourceKeys
 {
-    public ResourceKeys(params string[] sourceFiles)
+    const string XamlNamespace = "http://schemas.microsoft.com/winfx/2006/xaml";
+
+    readonly ICakeLog log;
+
+    public ResourceKeys(ICakeLog log, params string[] sourceFiles)
     {
+        this.log = log;
         this.SourceFiles = sourceFiles;
 
-        this.PeekedKeys = sourceFiles.SelectMany(x => XmlTasks.XmlPeekElements(x, "//*[@x:Key]", ("x", "http://schemas.microsoft.com/winfx/2006/xaml")))
+        this.PeekedKeys = sourceFiles.SelectMany(PeekElementsWithKey)
             .ToList();
 
-        this.XKey = XName.Get("Key", "http://schemas.microsoft.com/winfx/2006/xaml");
+        this.XKey = XName.Get("Key", XamlNamespace);
 
         this.ElementsWithNonTypeKeys = this.PeekedKeys
             .Where(x => x.HasAttributes && x.Attribute(this.XKey) is not null)
@@ -28,6 +35,15 @@ public class ResourceKeys
         {
             return (element, element.Attribute(this.XKey)!.Value);
         }
+    }
+
+    static IEnumerable<XElement> PeekElementsWithKey(string file)
+    {
+        var document = XDocument.Load(file, LoadOptions.PreserveWhitespace);
+        var namespaceManager = new XmlNamespaceManager(new NameTable());
+        namespaceManager.AddNamespace("x", XamlNamespace);
+
+        return document.XPathSelectElements("//*[@x:Key]", namespaceManager);
     }
 
     public IReadOnlyList<string> SourceFiles { get; }
@@ -54,7 +70,7 @@ public class ResourceKeys
 
             var expectedKey = BuildExpectedKey(requiredPrefix, elementWithNonTypeKey.Key);
 
-            Serilog.Log.Error($"Wrong key.{Environment.NewLine}Current : {elementWithNonTypeKey.Key}{Environment.NewLine}Expected: {expectedKey}");
+            this.log.Error($"Wrong key.{Environment.NewLine}Current : {elementWithNonTypeKey.Key}{Environment.NewLine}Expected: {expectedKey}");
             result = false;
         }
 

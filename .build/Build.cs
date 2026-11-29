@@ -1,193 +1,314 @@
-// ReSharper disable AllUnderscoreLocalParameterName
-
-using Nuke.Common;
-using Nuke.Common.IO;
-using Nuke.Common.ProjectModel;
-using Nuke.Common.Tooling;
-using Nuke.Common.Tools.DotNet;
-using Nuke.Common.Tools.GitVersion;
 using System;
 using System.IO;
 using System.Linq;
 using System.Text;
-using static Nuke.Common.Tools.DotNet.DotNetTasks;
+using Cake.Common;
+using Cake.Common.Build;
+using Cake.Common.Diagnostics;
+using Cake.Common.IO;
+using Cake.Common.Tools.DotNet;
+using Cake.Common.Tools.DotNet.Build;
+using Cake.Common.Tools.DotNet.MSBuild;
+using Cake.Common.Tools.DotNet.Pack;
+using Cake.Common.Tools.DotNet.Restore;
+using Cake.Common.Tools.DotNet.Test;
+using Cake.Common.Tools.DotNet.Tool;
+using Cake.Common.Tools.GitVersion;
+using Cake.Core;
+using Cake.Core.Diagnostics;
+using Cake.Core.IO;
+using Cake.Frosting;
 
-class Build : NukeBuild
+public static class Program
 {
-    public static int Main() => Execute<Build>(x => x.Compile);
-    
-    protected override void OnBuildInitialized()
+    public static int Main(string[] args)
     {
-        base.OnBuildInitialized();
+        return new CakeHost()
+            .UseContext<BuildContext>()
+            .UseLifetime<Lifetime>()
+            .UseWorkingDirectory(FindRootDirectory())
+            .InstallTool(new Uri("dotnet:?package=GitVersion.Tool&version=6.5.1"))
+            .Run(TranslatePositionalTarget(args));
+    }
 
-        ProcessTasks.DefaultLogInvocation = true;
-        ProcessTasks.DefaultLogOutput = true;
-
-        if (GitVersion is null
-            && IsLocalBuild == false)
+    // Allows "build.cmd CI" (Nuke style) in addition to "build.cmd --target=CI".
+    static string[] TranslatePositionalTarget(string[] args)
+    {
+        if (args.Length > 0
+            && args[0].StartsWith('-') == false)
         {
-            throw new Exception("Could not initialize GitVersion.");
+            return ["--target=" + args[0], .. args[1..]];
         }
 
-        Serilog.Log.Information("IsLocalBuild      : {0}", IsLocalBuild.ToString());
-
-        Serilog.Log.Information("Informational     : {0}", InformationalVersion);
-        Serilog.Log.Information("SemVer            : {0}", SemVer);
-        Serilog.Log.Information("FullSemVer        : {0}", FullSemVer);
-        Serilog.Log.Information("AssemblySemVer    : {0}", AssemblySemVer);
-        Serilog.Log.Information("AssemblySemFileVer: {0}", AssemblySemFileVer);
-        Serilog.Log.Information("MajorMinorPatch   : {0}", MajorMinorPatch);
+        return args;
     }
-    
-    [Parameter("Configuration to build - Default is 'Debug' (local) or 'Release' (server)")]
-    readonly Configuration Configuration = IsLocalBuild ? Configuration.Debug : Configuration.Release;
-    
-    [Solution(GenerateProjects = true)]
-    readonly Solution Solution = null!;
-    
-    [GitVersion(Framework = "net6.0", NoFetch = true)]
-    readonly GitVersion? GitVersion;
 
-    string InformationalVersion => GitVersion?.InformationalVersion ?? "1.0.0";
-    string SemVer => GitVersion?.SemVer ?? "1.0.0";
-    string FullSemVer => GitVersion?.FullSemVer ?? "1.0.0";
-    string AssemblySemVer => GitVersion?.AssemblySemVer ?? "1.0.0";
-    string AssemblySemFileVer => GitVersion?.AssemblySemFileVer ?? "1.0.0";
-    string MajorMinorPatch => GitVersion?.MajorMinorPatch ?? "1.0.0";
+    static string FindRootDirectory()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+
+        while (directory is not null
+               && File.Exists(System.IO.Path.Combine(directory.FullName, "Fluent.Ribbon.sln")) == false)
+        {
+            directory = directory.Parent;
+        }
+
+        return directory?.FullName ?? throw new Exception("Could not find repository root (Fluent.Ribbon.sln).");
+    }
+}
+
+public class BuildContext : FrostingContext
+{
+    public BuildContext(ICakeContext context)
+        : base(context)
+    {
+        IsLocalBuild = context.BuildSystem().IsLocalBuild;
+        BuildConfiguration = context.Argument("configuration", IsLocalBuild ? "Debug" : "Release");
+
+        RootDirectory = context.Environment.WorkingDirectory;
+        ArtifactsDirectory = context.Argument("artifactsDirectory", RootDirectory.Combine("artifacts").FullPath);
+    }
+
+    public bool IsLocalBuild { get; }
+
+    public string BuildConfiguration { get; }
+
+    // Initialized in Lifetime.Setup, because tools (GitVersion) are only installed after the context was created.
+    public GitVersion? GitVersion { get; set; }
+
+    public string InformationalVersion => GitVersion?.InformationalVersion ?? "1.0.0";
+
+    public string SemVer => GitVersion?.SemVer ?? "1.0.0";
+
+    public string FullSemVer => GitVersion?.FullSemVer ?? "1.0.0";
+
+    public string AssemblySemVer => GitVersion?.AssemblySemVer ?? "1.0.0";
+
+    public string AssemblySemFileVer => GitVersion?.AssemblySemFileVer ?? "1.0.0";
+
+    public string MajorMinorPatch => GitVersion?.MajorMinorPatch ?? "1.0.0";
 
     // Define directories.
-    AbsolutePath FluentRibbonDirectory => RootDirectory / "Fluent.Ribbon";
+    public DirectoryPath RootDirectory { get; }
 
-    AbsolutePath BuildBinDirectory => RootDirectory / "bin";
+    public FilePath SolutionFile => RootDirectory.CombineWithFilePath("Fluent.Ribbon.sln");
 
-    AbsolutePath ReferenceDataDir => RootDirectory / "ReferenceData";
+    public DirectoryPath FluentRibbonDirectory => RootDirectory.Combine("Fluent.Ribbon");
 
-    [Parameter]
-    readonly AbsolutePath ArtifactsDirectory = RootDirectory / "artifacts";
+    public DirectoryPath BuildBinDirectory => RootDirectory.Combine("bin");
 
-    AbsolutePath TestResultsDir => RootDirectory / "TestResults";
+    public DirectoryPath ReferenceDataDir => RootDirectory.Combine("ReferenceData");
 
-    Target CleanOutput => _ => _
-        .Executes(() =>
+    public DirectoryPath ArtifactsDirectory { get; }
+
+    public DirectoryPath TestResultsDir => RootDirectory.Combine("TestResults");
+}
+
+public sealed class Lifetime : FrostingLifetime<BuildContext>
+{
+    public override void Setup(BuildContext context, ISetupContext info)
+    {
+        try
         {
-            ArtifactsDirectory.CreateOrCleanDirectory();
+            context.GitVersion = context.GitVersion(new GitVersionSettings
+            {
+                NoFetch = true,
+                OutputType = GitVersionOutput.Json
+            });
+        }
+        catch (Exception exception) when (context.IsLocalBuild)
+        {
+            context.Warning("Could not initialize GitVersion: {0}", exception.Message);
+        }
+
+        if (context.GitVersion is null
+            && context.IsLocalBuild == false)
+        {
+            throw new CakeException("Could not initialize GitVersion.");
+        }
+
+        context.Information("IsLocalBuild      : {0}", context.IsLocalBuild);
+        context.Information("Configuration     : {0}", context.BuildConfiguration);
+
+        context.Information("Informational     : {0}", context.InformationalVersion);
+        context.Information("SemVer            : {0}", context.SemVer);
+        context.Information("FullSemVer        : {0}", context.FullSemVer);
+        context.Information("AssemblySemVer    : {0}", context.AssemblySemVer);
+        context.Information("AssemblySemFileVer: {0}", context.AssemblySemFileVer);
+        context.Information("MajorMinorPatch   : {0}", context.MajorMinorPatch);
+    }
+
+    public override void Teardown(BuildContext context, ITeardownContext info)
+    {
+    }
+}
+
+[TaskName("CleanOutput")]
+public sealed class CleanOutputTask : FrostingTask<BuildContext>
+{
+    public override void Run(BuildContext context)
+    {
+        context.EnsureDirectoryExists(context.ArtifactsDirectory);
+        context.CleanDirectory(context.ArtifactsDirectory);
+    }
+}
+
+[TaskName("Restore")]
+public sealed class RestoreTask : FrostingTask<BuildContext>
+{
+    public override void Run(BuildContext context)
+    {
+        context.DotNetTool("tool", new DotNetToolSettings { ArgumentCustomization = args => args.Append("restore") });
+
+        context.DotNetRestore(context.SolutionFile.FullPath, new DotNetRestoreSettings());
+    }
+}
+
+[TaskName("XamlStyler")]
+[IsDependentOn(typeof(RestoreTask))]
+public sealed class XamlStylerTask : FrostingTask<BuildContext>
+{
+    public override void Run(BuildContext context)
+    {
+        context.DotNetTool("xstyler", new DotNetToolSettings
+        {
+            ArgumentCustomization = args => args
+                .Append("--recursive")
+                .Append("--directory")
+                .AppendQuoted(context.RootDirectory.FullPath)
+        });
+    }
+}
+
+[TaskName("Compile")]
+[IsDependentOn(typeof(RestoreTask))]
+[IsDependentOn(typeof(XamlStylerTask))]
+public sealed class CompileTask : FrostingTask<BuildContext>
+{
+    public override void Run(BuildContext context)
+    {
+        context.DotNetBuild(context.SolutionFile.FullPath, new DotNetBuildSettings
+        {
+            Configuration = context.BuildConfiguration,
+            NoRestore = true,
+            Verbosity = DotNetVerbosity.Minimal,
+            MSBuildSettings = new DotNetMSBuildSettings()
+                .SetAssemblyVersion(context.AssemblySemVer)
+                .SetFileVersion(context.AssemblySemVer)
+                .SetInformationalVersion(context.InformationalVersion)
+        });
+    }
+}
+
+[TaskName("Pack")]
+[IsDependentOn(typeof(CleanOutputTask))]
+[IsDependentOn(typeof(CompileTask))]
+public sealed class PackTask : FrostingTask<BuildContext>
+{
+    public override void Run(BuildContext context)
+    {
+        var msBuildSettings = new DotNetMSBuildSettings()
+            .WithProperty("PackageOutputPath", context.ArtifactsDirectory.FullPath)
+            .SetVersion(context.FullSemVer)
+            .SetAssemblyVersion(context.AssemblySemVer)
+            .SetFileVersion(context.AssemblySemFileVer)
+            .SetInformationalVersion(context.InformationalVersion);
+
+        if (context.GitVersion is not null)
+        {
+            msBuildSettings
+                .WithProperty("RepositoryBranch", context.GitVersion.BranchName)
+                .WithProperty("RepositoryCommit", context.GitVersion.Sha);
+        }
+
+        context.DotNetPack(context.FluentRibbonDirectory.CombineWithFilePath("Fluent.Ribbon.csproj").FullPath, new DotNetPackSettings
+        {
+            Configuration = context.BuildConfiguration,
+            MSBuildSettings = msBuildSettings
         });
 
-    Target Restore => _ => _
-        .Executes(() =>
+        context.Zip(context.BuildBinDirectory.Combine("Fluent.Ribbon").Combine(context.BuildConfiguration), context.ArtifactsDirectory.CombineWithFilePath($"Fluent.Ribbon-v{context.FullSemVer}.zip"));
+        context.Zip(context.BuildBinDirectory.Combine("Fluent.Ribbon.Showcase").Combine(context.BuildConfiguration), context.ArtifactsDirectory.CombineWithFilePath($"Fluent.Ribbon.Showcase-v{context.FullSemVer}.zip"));
+    }
+}
+
+// Does not depend on Compile (same as the former Nuke "After(Compile)"), so a full build must have run before.
+[TaskName("Test")]
+public sealed class TestTask : FrostingTask<BuildContext>
+{
+    public override void Run(BuildContext context)
+    {
+        context.EnsureDirectoryExists(context.TestResultsDir);
+        context.CleanDirectory(context.TestResultsDir);
+
+        context.DotNetTest(context.RootDirectory.CombineWithFilePath("Fluent.Ribbon.Tests/Fluent.Ribbon.Tests.csproj").FullPath, new DotNetTestSettings
         {
-            DotNetToolRestore();
-            
-            DotNetRestore(s => s
-                .SetProjectFile(Solution));
+            Configuration = context.BuildConfiguration,
+            NoBuild = true,
+            NoRestore = true,
+            Loggers = ["trx"],
+            ResultsDirectory = context.TestResultsDir,
+            Verbosity = DotNetVerbosity.Normal
         });
+    }
+}
 
-    Target XamlStyler => _ => _
-        .DependsOn(Restore)
-        .Executes(() =>
+[TaskName("ResourceKeys")]
+public sealed class ResourceKeysTask : FrostingTask<BuildContext>
+{
+    public override void Run(BuildContext context)
     {
-        DotNet($"xstyler --recursive --directory \"{RootDirectory}\"");
-    });
+        var resourceKeys = new ResourceKeys(context.Log,
+            context.FluentRibbonDirectory.CombineWithFilePath("Themes/Styles.xaml").FullPath,
+            context.FluentRibbonDirectory.CombineWithFilePath("Themes/Themes/Theme.Template.xaml").FullPath);
 
-    Target Compile => _ => _
-        .DependsOn(Restore)
-        .DependsOn(XamlStyler)
-        .Executes(() =>
-    {
-        DotNetBuild(s => s
-            .SetProjectFile(Solution)
-            .SetConfiguration(Configuration)
-            .SetAssemblyVersion(AssemblySemVer)
-            .SetFileVersion(AssemblySemVer)
-            .SetInformationalVersion(InformationalVersion)
+        var vNextResourceKeys = resourceKeys.ElementsWithNonTypeKeys
+            .Select(x => x.Key)
+            .Distinct()
+            .OrderBy(x => x)
+            .ToList();
 
-            .SetVerbosity(DotNetVerbosity.minimal));
-    });
+        context.Information($"Peeked keys  : {resourceKeys.PeekedKeys.Count}");
+        context.Information($"Filtered keys: {resourceKeys.ElementsWithNonTypeKeys.Count}");
+        context.Information($"Distinct keys: {vNextResourceKeys.Count}");
 
-    Target Pack => _ => _
-        .DependsOn(CleanOutput)
-        .DependsOn(Compile)
-        .Produces(ArtifactsDirectory / "*.nupkg", ArtifactsDirectory / "*.zip")
-        .Executes(() =>
-    {
-        DotNetPack(_ => _
-            .SetProject(Solution.Fluent_Ribbon)
-            .SetConfiguration(Configuration)
-            .SetProperty("PackageOutputPath", ArtifactsDirectory)
-            .When(x => GitVersion is not null, x => x
-                .SetProperty("RepositoryBranch", GitVersion?.BranchName)
-                .SetProperty("RepositoryCommit", GitVersion?.Sha))
-            .SetVersion(FullSemVer)
-            .SetAssemblyVersion(AssemblySemVer)
-            .SetFileVersion(AssemblySemFileVer)
-            .SetInformationalVersion(InformationalVersion));
-        
-        (BuildBinDirectory / "Fluent.Ribbon" / Configuration).CompressTo(ArtifactsDirectory / $"Fluent.Ribbon-v{FullSemVer}.zip");
-        (BuildBinDirectory / "Fluent.Ribbon.Showcase" / Configuration).CompressTo(ArtifactsDirectory / $"Fluent.Ribbon.Showcase-v{FullSemVer}.zip");
-    });
-
-    Target Test => _ => _
-        .After(Compile)
-        .Executes(() =>
-    {
-        TestResultsDir.CreateOrCleanDirectory();
-
-        DotNetTest(_ => _
-            .SetConfiguration(Configuration)
-            .SetProjectFile(Solution.Fluent_Ribbon_Tests)
-            .EnableNoBuild()
-            .EnableNoRestore()
-            .AddLoggers("trx")
-            .SetResultsDirectory(TestResultsDir)
-            .SetVerbosity(DotNetVerbosity.normal));
-    });
-
-    // ReSharper disable once UnusedMember.Local
-    Target ResourceKeys => _ => _
-        .After(Compile)
-        .Executes(() =>
+        if (resourceKeys.CheckKeys() is false)
         {
-            var resourceKeys = new ResourceKeys(FluentRibbonDirectory / "Themes" / "Styles.xaml", FluentRibbonDirectory / "Themes" / "Themes" / "Theme.Template.xaml");
+            throw new CakeException("Wrong resource keys found.");
+        }
 
-            var vNextResourceKeys = resourceKeys.ElementsWithNonTypeKeys
-                .Select(x => x.Key)
-                .Distinct()
-                .OrderBy(x => x)
-                .ToList();
+        File.WriteAllLines(context.ReferenceDataDir.CombineWithFilePath("vNextResourceKeys.txt").FullPath, vNextResourceKeys, Encoding.UTF8);
 
-            Serilog.Log.Information($"Peeked keys  : {resourceKeys.PeekedKeys.Count}");
-            Serilog.Log.Information($"Filtered keys: {resourceKeys.ElementsWithNonTypeKeys.Count}");
-            Serilog.Log.Information($"Distinct keys: {vNextResourceKeys.Count}");
+        var vCurrentResourceKeys = File.ReadAllLines(context.ReferenceDataDir.CombineWithFilePath("vCurrentResourceKeys.txt").FullPath, Encoding.UTF8);
 
-            if (resourceKeys.CheckKeys() is false)
-            {
-                Assert.Fail("Wrong resource keys found.");
-            }
+        var removedKeys = vCurrentResourceKeys.Except(vNextResourceKeys);
+        var addedKeys = vNextResourceKeys.Except(vCurrentResourceKeys);
 
-            File.WriteAllLines(ReferenceDataDir / "vNextResourceKeys.txt", vNextResourceKeys, Encoding.UTF8);
+        context.Information("|Old|New|");
+        context.Information("|---|---|");
 
-            var vCurrentResourceKeys = File.ReadAllLines(ReferenceDataDir / "vCurrentResourceKeys.txt", Encoding.UTF8);
+        foreach (var removedKey in removedKeys)
+        {
+            context.Information($"|{removedKey}|---|");
+        }
 
-            var removedKeys = vCurrentResourceKeys.Except(vNextResourceKeys);
-            var addedKeys = vNextResourceKeys.Except(vCurrentResourceKeys);
+        foreach (var addedKey in addedKeys)
+        {
+            context.Information($"|---|{addedKey}|");
+        }
+    }
+}
 
-            Serilog.Log.Information("|Old|New|");
-            Serilog.Log.Information("|---|---|");
+[TaskName("CI")]
+[IsDependentOn(typeof(CompileTask))]
+[IsDependentOn(typeof(TestTask))]
+[IsDependentOn(typeof(PackTask))]
+public sealed class CITask : FrostingTask<BuildContext>
+{
+}
 
-            foreach (var removedKey in removedKeys)
-            {
-                Serilog.Log.Information($"|{removedKey}|---|");
-            }
-    
-            foreach (var addedKey in addedKeys)
-            {
-                Serilog.Log.Information($"|---|{addedKey}|");
-            }
-        });
-
-    // ReSharper disable once UnusedMember.Local
-    Target CI => _ => _
-        .DependsOn(Compile)
-        .DependsOn(Test)
-        .DependsOn(Pack);
+[TaskName("Default")]
+[IsDependentOn(typeof(CompileTask))]
+public sealed class DefaultTask : FrostingTask<BuildContext>
+{
 }
