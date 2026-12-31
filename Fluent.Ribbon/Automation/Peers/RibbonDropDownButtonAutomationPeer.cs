@@ -1,5 +1,6 @@
 ﻿namespace Fluent.Automation.Peers;
 
+using System.Collections.Generic;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
@@ -19,6 +20,21 @@ public class RibbonDropDownButtonAutomationPeer : RibbonHeaderedControlAutomatio
     }
 
     private DropDownButton OwnerDropDownButton { get; }
+
+    /// <inheritdoc />
+    protected override List<AutomationPeer>? GetChildrenCore()
+    {
+        var children = base.GetChildrenCore();
+
+        if (this.OwnerDropDownButton.DropDownPopup is { IsOpen: true, Child: { } child }
+            && CreatePeerForElement(child) is RibbonMenuPopupAutomationPeer peer)
+        {
+            children ??= new List<AutomationPeer>();
+            children.Add(peer);
+        }
+
+        return children;
+    }
 
     /// <inheritdoc />
     protected override string GetClassNameCore()

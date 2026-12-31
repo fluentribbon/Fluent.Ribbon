@@ -4,6 +4,7 @@ namespace Fluent;
 using System;
 using System.Collections;
 using System.Windows;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
@@ -29,6 +30,8 @@ public class MenuItem : System.Windows.Controls.MenuItem, IQuickAccessItemProvid
     private Panel? menuPanel;
 
     private ScrollViewer? scrollViewer;
+
+    private UIElement? popupChild;
 
     #endregion
 
@@ -592,15 +595,23 @@ public class MenuItem : System.Windows.Controls.MenuItem, IQuickAccessItemProvid
     }
 
     /// <inheritdoc />
+    protected override AutomationPeer OnCreateAutomationPeer()
+    {
+        return new Fluent.Automation.Peers.RibbonMenuItemAutomationPeer(this);
+    }
+
+    /// <inheritdoc />
     public override void OnApplyTemplate()
     {
         if (this.DropDownPopup is not null)
         {
+            Fluent.Automation.Peers.RibbonMenuPopupAutomationPeer.RaiseMenuClosedEvent(this.DropDownPopup, this.popupChild);
             this.DropDownPopup.Opened -= this.OnDropDownOpened;
             this.DropDownPopup.Closed -= this.OnDropDownClosed;
         }
 
         this.DropDownPopup = this.GetTemplateChild("PART_Popup") as Popup;
+        this.popupChild = this.DropDownPopup?.Child;
 
         if (this.DropDownPopup is not null)
         {
@@ -715,12 +726,15 @@ public class MenuItem : System.Windows.Controls.MenuItem, IQuickAccessItemProvid
     // Handles drop down opened
     private void OnDropDownClosed(object? sender, EventArgs e)
     {
+        Fluent.Automation.Peers.RibbonMenuPopupAutomationPeer.RaiseMenuClosedEvent((Popup)sender!, this.popupChild);
         this.DropDownClosed?.Invoke(this, e);
     }
 
     // Handles drop down closed
     private void OnDropDownOpened(object? sender, EventArgs e)
     {
+        Fluent.Automation.Peers.RibbonMenuPopupAutomationPeer.RaiseMenuOpenedEvent((Popup)sender!);
+
         if (this.scrollViewer is not null
             && this.ResizeMode != ContextMenuResizeMode.None)
         {

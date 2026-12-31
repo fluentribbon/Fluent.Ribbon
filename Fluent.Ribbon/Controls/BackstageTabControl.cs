@@ -352,6 +352,11 @@ public class BackstageTabControl : Selector, ILogicalChildSupport
         {
             this.UpdateSelectedContent();
         }
+
+        if (UIElementAutomationPeer.FromElement(this) is Fluent.Automation.Peers.RibbonBackstageTabControlAutomationPeer peer)
+        {
+            peer.RaiseSelectionEvents(e);
+        }
     }
 
     /// <inheritdoc />
