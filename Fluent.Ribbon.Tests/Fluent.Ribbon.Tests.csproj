@@ -6,6 +6,8 @@
     
     <IsTestProject>true</IsTestProject>
     <RunSettingsFilePath>$(MSBuildProjectDirectory)\tests.runsettings</RunSettingsFilePath>
+    <!-- UI Automation tests share the desktop across target frameworks. -->
+    <TestTfmsInParallel>false</TestTfmsInParallel>
 
     <NoWarn>$(NoWarn);SA0001;SA1602</NoWarn>
   </PropertyGroup>

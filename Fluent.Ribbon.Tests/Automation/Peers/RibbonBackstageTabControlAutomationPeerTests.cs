@@ -1,10 +1,12 @@
 namespace Fluent.Tests.Automation.Peers;
 
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
+using System.Windows.Interop;
 using Fluent.Tests.Helper;
 using Fluent.Tests.TestClasses;
 using NUnit.Framework;
@@ -20,9 +22,15 @@ public class RibbonBackstageTabControlAutomationPeerTests
         var secondItem = useDataItem ? (object)"Second" : new NonSelectingBackstageTabItem { Header = "Second" };
         var control = new BackstageTabControl { ItemsSource = new[] { firstItem, secondItem } };
 
-        using (new TestRibbonWindow(control))
+        using (var window = new TestRibbonWindow(control))
         {
             control.SelectedItem = firstItem;
+
+            // Native providers require a connected UI Automation tree.
+            var handle = new WindowInteropHelper(window).Handle;
+            var connection = Task.Run(() => AutomationElement.FromHandle(handle));
+            AutomationEventRecorder.WaitFor(() => connection.IsCompleted);
+            _ = connection.GetAwaiter().GetResult();
 
             var peer = UIElementAutomationPeer.CreatePeerForElement(control);
             var children = peer.GetChildren().OfType<ItemAutomationPeer>().ToList();
