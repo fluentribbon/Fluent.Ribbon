@@ -3,6 +3,7 @@ namespace Fluent;
 
 using System;
 using System.Windows;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -45,6 +46,18 @@ public class ResizeableContentControl : ContentControl
             typeof(ResizeableContentControl), new PropertyMetadata(ContextMenuResizeMode.None));
 
     #endregion
+
+    /// <inheritdoc />
+    protected override AutomationPeer? OnCreateAutomationPeer()
+    {
+        if (this.Parent is Popup
+            && this.TemplatedParent is DropDownButton or System.Windows.Controls.MenuItem)
+        {
+            return new Fluent.Automation.Peers.RibbonMenuPopupAutomationPeer(this);
+        }
+
+        return base.OnCreateAutomationPeer();
+    }
 
     /// <inheritdoc />
     public override void OnApplyTemplate()

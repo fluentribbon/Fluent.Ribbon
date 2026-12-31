@@ -471,12 +471,22 @@ public class DropDownButton : ItemsControl, IQuickAccessItemProvider, IRibbonCon
     {
         this.UnSubscribeEvents();
 
+        if (this.DropDownPopup is not null)
+        {
+            Fluent.Automation.Peers.RibbonMenuPopupAutomationPeer.RaiseMenuClosedEvent(this.DropDownPopup, this.popupContentControl);
+            this.DropDownPopup.Opened -= this.OnDropDownPopupOpened;
+            this.DropDownPopup.Closed -= this.OnDropDownPopupClosed;
+        }
+
         this.DropDownPopup = this.GetTemplateChild("PART_Popup") as Popup;
 
         this.popupContentControl = this.GetTemplateChild("PART_PopupContentControl") as ResizeableContentControl;
 
         if (this.DropDownPopup is not null)
         {
+            this.DropDownPopup.Opened += this.OnDropDownPopupOpened;
+            this.DropDownPopup.Closed += this.OnDropDownPopupClosed;
+
             KeyboardNavigation.SetDirectionalNavigation(this.DropDownPopup, KeyboardNavigationMode.Cycle);
             KeyboardNavigation.SetTabNavigation(this.DropDownPopup, KeyboardNavigationMode.Continue);
         }
@@ -550,6 +560,16 @@ public class DropDownButton : ItemsControl, IQuickAccessItemProvider, IRibbonCon
         }
 
         return base.GetContainerForItemOverride();
+    }
+
+    private void OnDropDownPopupOpened(object? sender, EventArgs e)
+    {
+        Fluent.Automation.Peers.RibbonMenuPopupAutomationPeer.RaiseMenuOpenedEvent((Popup)sender!);
+    }
+
+    private void OnDropDownPopupClosed(object? sender, EventArgs e)
+    {
+        Fluent.Automation.Peers.RibbonMenuPopupAutomationPeer.RaiseMenuClosedEvent((Popup)sender!, this.popupContentControl);
     }
 
     private void OnDropDownPopupKeyDown(object sender, KeyEventArgs e)
